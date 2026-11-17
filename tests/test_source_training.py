@@ -1,0 +1,231 @@
+import csv
+import json
+from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
+
+import numpy as np
+
+from satellite_lc_ml.config import TrainingSourceConfig
+from satellite_lc_ml import cli
+from satellite_lc_ml.features import extract_source_features
+from satellite_lc_ml.synth import load_synthetic_records
+from satellite_lc_ml.train import (
+    _source_group,
+    stratified_group_split_indices,
+    train_from_sources,
+)
+
+
+CSV_COLUMNS = [
+    "time_from_start_s",
+    "range_m",
+    "azimuth_deg",
+    "elevation_deg",
+    "phase_angle_deg",
+    "visible",
+    "eclipsed",
+    "shadow_state",
+    "solar_illumination_fraction",
+    "render_flux_linear_rgb",
+    "flux_with_range_correction",
+    "relative_flux",
+    "relative_flux_noisy",
+    "noise_sigma",
+]
+
+
+def _write_synthetic_curve(directory, curve_index, state):
+    directory.mkdir(parents=True, exist_ok=True)
+    if state == "Stable":
+        attitude = {"rotating": False, "tumbling_active": False}
+    elif state == "Rotating (Tumbling)":
+        attitude = {"rotating": True, "tumbling_active": True}
+    else:
+        attitude = {
+            "rotating": True,
+            "tumbling_active": False,
+            "spin_period_s": 12.0,
+            "precession_active": False,
+        }
+    metadata = {
+        "model": "/models/Lotos_model.blend",
+        "curve_index": curve_index,
+        "seed": curve_index // 3,
+        "dataset_run_key": f"run-{curve_index // 3}",
+        "attitude": attitude,
+        "render": {"body_shape": ["cylinder"], "solar_panel_count": 2},
+    }
+    stem = f"curve-{curve_index}"
+    (directory / f"{stem}.json").write_text(json.dumps(metadata), encoding="utf-8")
+    rows = []
+    for sample in range(20):
+        value = 1.0 - 0.01 * sample
+        rows.append({
+            "time_from_start_s": sample * 5,
+            "range_m": 800_000 + sample,
+            "azimuth_deg": sample,
+            "elevation_deg": 25 + sample / 2,
+            "phase_angle_deg": 60,
+            "visible": 1,
+            "eclipsed": 0,
+            "shadow_state": "sunlit",
+            "solar_illumination_fraction": 1,
+            "render_flux_linear_rgb": 10 * value,
+            "flux_with_range_correction": 9 * value,
+            "relative_flux": value,
+            "relative_flux_noisy": value,
+            "noise_sigma": 0.01,
+        })
+    with (directory / f"{stem}.csv").open("w", newline="", encoding="utf-8") as file:
+        writer = csv.DictWriter(file, fieldnames=CSV_COLUMNS)
+        writer.writeheader()
+        writer.writerows(rows)
+
+
+def _database_curve(curve_id, stable):
+    start = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    times = [start + timedelta(seconds=index * 5) for index in range(20)]
+    return SimpleNamespace(
+        id=curve_id,
+        sat_id=curve_id,
+        sat=SimpleNamespace(id=curve_id, norad=str(curve_id)),
+        date_time=times,
+        mag=(12 + 0.1 * np.sin(np.arange(20) / 3)).tolist(),
+        mag_err=[0.05] * 20,
+        stable_status=stable,
+        status_prob=100.0,
+        band="V",
+        site="test",
+        ut_start=times[0],
+        ut_end=times[-1],
+        dt=5.0,
+    )
+
+
+def test_source_feature_extraction_does_not_use_target_metadata(tmp_path):
+    _write_synthetic_curve(tmp_path, 1, "Rotating")
+    from satellite_lc_ml.synth import load_synthetic_records
+
+    record = load_synthetic_records([tmp_path]).records[0]
+    original_features = extract_source_features(record)
+    record["targets"]["spin_period_s"] = 9000
+    record["targets"]["body_shape"] = ["changed"]
+
+    assert extract_source_features(record) == original_features
+
+
+def test_train_cli_uses_env_source_settings_when_input_is_omitted(tmp_path, monkeypatch, capsys):
+    synthetic_dir = tmp_path / "synthetic"
+    synthetic_dir.mkdir()
+    env_file = tmp_path / ".env"
+    env_file.write_text(
+        f'LC_DB=false\nLC_SYNTH=true\nLC_SYNTH_DIR=["{synthetic_dir}"]\n',
+        encoding="utf-8",
+    )
+    for name in ("LC_DB", "LC_SYNTH", "LC_SYNTH_DIR"):
+        monkeypatch.delenv(name, raising=False)
+    captured = {}
+
+    def fake_train(output_dir, test_size, random_seed, source_config):
+        captured["config"] = source_config
+        return {"trained": True}
+
+    monkeypatch.setattr(cli, "train_from_sources", fake_train)
+
+    result = cli.main([
+        "train",
+        "--output",
+        str(tmp_path / "artifact"),
+        "--env-file",
+        str(env_file),
+    ])
+
+    assert result == 0
+    assert captured["config"].database_enabled is False
+    assert captured["config"].synthetic_enabled is True
+    assert captured["config"].synthetic_dirs == (synthetic_dir,)
+    assert json.loads(capsys.readouterr().out) == {"trained": True}
+
+
+def test_synthetic_only_training_writes_three_class_artifacts(tmp_path):
+    states = ("Stable", "Rotating", "Rotating (Tumbling)")
+    for curve_index in range(12):
+        _write_synthetic_curve(
+            tmp_path / "synthetic",
+            curve_index,
+            states[curve_index % len(states)],
+        )
+    loaded_records = load_synthetic_records([tmp_path / "synthetic"]).records
+    labels = [record["state_label"] for record in loaded_records]
+    groups = [
+        _source_group(record, index)
+        for index, record in enumerate(loaded_records)
+    ]
+    train_indices, test_indices = stratified_group_split_indices(
+        labels, groups, test_size=0.25, random_seed=7
+    )
+    assert {groups[index] for index in train_indices}.isdisjoint(
+        groups[index] for index in test_indices
+    )
+
+    output_dir = tmp_path / "artifact"
+    metrics = train_from_sources(
+        output_dir,
+        test_size=0.25,
+        random_seed=7,
+        source_config=TrainingSourceConfig(
+            database_enabled=False,
+            synthetic_enabled=True,
+            synthetic_dirs=(tmp_path / "synthetic",),
+        ),
+    )
+
+    assert set(metrics["class_counts"]) == {"Stable", "Rotating", "Rotating (Tumbling)"}
+    assert metrics["split_counts"]["train"] + metrics["split_counts"]["test"] == 12
+    assert all(metrics["test_class_counts"][state] > 0 for state in states)
+    assert (output_dir / "model.joblib").is_file()
+    assert (output_dir / "manifest.json").is_file()
+    assert (output_dir / "metrics.json").is_file()
+    manifest = json.loads((output_dir / "manifest.json").read_text(encoding="utf-8"))
+    assert manifest["sources"]["enabled"] == {"postgresql": False, "synthetic": True}
+    assert manifest["sources"]["input_counts"]["synthetic"] == 12
+
+
+def test_combined_training_reads_postgresql_only_when_enabled(tmp_path, monkeypatch):
+    states = ("Stable", "Rotating", "Rotating (Tumbling)")
+    synthetic_dir = tmp_path / "synthetic"
+    for curve_index in range(12):
+        _write_synthetic_curve(
+            synthetic_dir,
+            curve_index,
+            states[curve_index % len(states)],
+        )
+    database_rows = [
+        _database_curve(curve_id, stable=(curve_id % 2 == 0))
+        for curve_id in range(20, 28)
+    ]
+    monkeypatch.setattr("satellite_lc_ml.db.build_database_url", lambda: "postgresql://test")
+    monkeypatch.setattr(
+        "satellite_lc_ml.db.iter_database_lightcurves",
+        lambda database_url: iter(database_rows),
+    )
+
+    output_dir = tmp_path / "combined-artifact"
+    train_from_sources(
+        output_dir,
+        test_size=0.25,
+        random_seed=7,
+        source_config=TrainingSourceConfig(
+            database_enabled=True,
+            synthetic_enabled=True,
+            synthetic_dirs=(synthetic_dir,),
+        ),
+    )
+
+    manifest = json.loads((output_dir / "manifest.json").read_text(encoding="utf-8"))
+    assert manifest["sources"]["input_counts"]["postgresql"] == 8
+    assert manifest["sources"]["class_counts"]["postgresql"] == {
+        "Stable": 4,
+        "Rotating": 4,
+        "Rotating (Tumbling)": 0,
+    }
