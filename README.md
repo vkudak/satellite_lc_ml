@@ -114,6 +114,15 @@ by satellite where available. `manifest.json` records sources, per-source
 counts, exclusions, target definitions, and feature names; `rejected.jsonl`
 contains excluded records and reasons.
 
+Synthetic records also train conditional heads for spin period, precession
+activity, and active-precession angle/period. Optional heads predict body shape
+as multi-label categories (the training vocabulary is recorded in the
+manifest) and solar-panel count as a discrete value. These heads use synthetic
+records only and only where each target is defined. Reports include MAE/RMSE
+for numeric targets; they do not claim a target is recoverable within an
+unvalidated tolerance. The heads are stored under `target_models` in
+`model.joblib`, with target-specific metrics in `metrics.json`.
+
 To keep using the original binary model from an exported JSONL snapshot, pass
 `--input`:
 

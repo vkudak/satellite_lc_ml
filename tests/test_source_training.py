@@ -4,6 +4,7 @@ from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import numpy as np
+from joblib import load
 
 from satellite_lc_ml.config import TrainingSourceConfig
 from satellite_lc_ml import cli
@@ -36,24 +37,32 @@ CSV_COLUMNS = [
 
 def _write_synthetic_curve(directory, curve_index, state):
     directory.mkdir(parents=True, exist_ok=True)
+    run_index = curve_index // 4
     if state == "Stable":
         attitude = {"rotating": False, "tumbling_active": False}
     elif state == "Rotating (Tumbling)":
         attitude = {"rotating": True, "tumbling_active": True}
     else:
+        precession_active = curve_index % 4 == 2
         attitude = {
             "rotating": True,
             "tumbling_active": False,
-            "spin_period_s": 12.0,
-            "precession_active": False,
+            "spin_period_s": 10.0 + run_index * 2,
+            "precession_active": precession_active,
         }
+        if precession_active:
+            attitude["precession_angle_deg"] = 15.0 + run_index
+            attitude["precession_period_s"] = 45.0 + run_index * 5
     metadata = {
         "model": "/models/Lotos_model.blend",
         "curve_index": curve_index,
-        "seed": curve_index // 3,
-        "dataset_run_key": f"run-{curve_index // 3}",
+        "seed": run_index,
+        "dataset_run_key": f"run-{run_index}",
         "attitude": attitude,
-        "render": {"body_shape": ["cylinder"], "solar_panel_count": 2},
+        "render": {
+            "body_shape": ["cylinder" if run_index % 2 == 0 else "cube"],
+            "solar_panel_count": run_index % 3,
+        },
     }
     stem = f"curve-{curve_index}"
     (directory / f"{stem}.json").write_text(json.dumps(metadata), encoding="utf-8")
@@ -148,8 +157,8 @@ def test_train_cli_uses_env_source_settings_when_input_is_omitted(tmp_path, monk
 
 
 def test_synthetic_only_training_writes_three_class_artifacts(tmp_path):
-    states = ("Stable", "Rotating", "Rotating (Tumbling)")
-    for curve_index in range(12):
+    states = ("Stable", "Rotating", "Rotating", "Rotating (Tumbling)")
+    for curve_index in range(16):
         _write_synthetic_curve(
             tmp_path / "synthetic",
             curve_index,
@@ -181,20 +190,46 @@ def test_synthetic_only_training_writes_three_class_artifacts(tmp_path):
     )
 
     assert set(metrics["class_counts"]) == {"Stable", "Rotating", "Rotating (Tumbling)"}
-    assert metrics["split_counts"]["train"] + metrics["split_counts"]["test"] == 12
+    assert metrics["split_counts"]["train"] + metrics["split_counts"]["test"] == 16
     assert all(metrics["test_class_counts"][state] > 0 for state in states)
     assert (output_dir / "model.joblib").is_file()
     assert (output_dir / "manifest.json").is_file()
     assert (output_dir / "metrics.json").is_file()
     manifest = json.loads((output_dir / "manifest.json").read_text(encoding="utf-8"))
     assert manifest["sources"]["enabled"] == {"postgresql": False, "synthetic": True}
-    assert manifest["sources"]["input_counts"]["synthetic"] == 12
+    assert manifest["sources"]["input_counts"]["synthetic"] == 16
+    artifact = load(output_dir / "model.joblib")
+    assert set(artifact["target_models"]) == {
+        "spin_period_s",
+        "precession_active",
+        "precession_angle_deg",
+        "precession_period_s",
+        "body_shape",
+        "solar_panel_count",
+    }
+    assert set(metrics["auxiliary_targets"]) == set(artifact["target_models"])
+    assert metrics["auxiliary_targets"]["spin_period_s"]["train_count"] == 6
+    assert metrics["auxiliary_targets"]["spin_period_s"]["test_count"] == 2
+    assert metrics["auxiliary_targets"]["precession_angle_deg"]["train_count"] == 3
+    assert metrics["auxiliary_targets"]["precession_angle_deg"]["test_count"] == 1
+    assert manifest["auxiliary_targets"]["body_shape"]["source"] == "synthetic"
+    sample_features = extract_source_features(loaded_records[0])
+    sample_matrix = np.asarray([[
+        sample_features[name] for name in artifact["feature_names"]
+    ]])
+    assert artifact["target_models"]["spin_period_s"].predict(sample_matrix).shape == (1,)
+    assert artifact["target_models"]["precession_active"].predict_proba(sample_matrix).shape == (1, 2)
+    assert artifact["target_models"]["solar_panel_count"].predict(sample_matrix).shape == (1,)
+    assert all(
+        classifier.predict(sample_matrix).shape == (1,)
+        for classifier in artifact["target_models"]["body_shape"]["classifiers"].values()
+    )
 
 
 def test_combined_training_reads_postgresql_only_when_enabled(tmp_path, monkeypatch):
-    states = ("Stable", "Rotating", "Rotating (Tumbling)")
+    states = ("Stable", "Rotating", "Rotating", "Rotating (Tumbling)")
     synthetic_dir = tmp_path / "synthetic"
-    for curve_index in range(12):
+    for curve_index in range(16):
         _write_synthetic_curve(
             synthetic_dir,
             curve_index,

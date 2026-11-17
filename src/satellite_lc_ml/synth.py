@@ -112,9 +112,12 @@ def _state_and_targets(metadata: dict[str, Any]) -> tuple[str, dict[str, Any]]:
     body_shape = render.get("body_shape")
     if body_shape is not None and (
         not isinstance(body_shape, list)
+        or not body_shape
         or any(not isinstance(shape, str) or not shape.strip() for shape in body_shape)
     ):
-        raise SyntheticRecordError("invalid_metadata", "render.body_shape must be a list of strings")
+        raise SyntheticRecordError(
+            "invalid_metadata", "render.body_shape must be a non-empty list of strings"
+        )
     panel_count = render.get("solar_panel_count")
     if panel_count is not None and (
         isinstance(panel_count, bool) or not isinstance(panel_count, int) or panel_count < 0
@@ -244,10 +247,15 @@ def _load_curve(csv_path: Path) -> dict[str, Any]:
         raise SyntheticRecordError("invalid_metadata", "model must be a non-empty path string")
     curve_index = metadata.get("curve_index")
     seed = metadata.get("seed")
+    dataset_run_key = metadata.get("dataset_run_key")
     if isinstance(curve_index, bool) or not isinstance(curve_index, int):
         raise SyntheticRecordError("invalid_metadata", "curve_index must be an integer")
     if isinstance(seed, bool) or not isinstance(seed, (str, int)):
         raise SyntheticRecordError("invalid_metadata", "seed must be a string or integer")
+    if dataset_run_key is not None and (
+        not isinstance(dataset_run_key, str) or not dataset_run_key.strip()
+    ):
+        raise SyntheticRecordError("invalid_metadata", "dataset_run_key must be a non-empty string")
 
     state, targets = _state_and_targets(metadata)
     times = columns.pop("time_from_start_s")
@@ -283,7 +291,7 @@ def _load_curve(csv_path: Path) -> dict[str, Any]:
         "targets": targets,
         "group": {
             "model": Path(model).stem,
-            "dataset_run_key": metadata.get("dataset_run_key"),
+            "dataset_run_key": dataset_run_key,
             "seed": seed,
         },
     }

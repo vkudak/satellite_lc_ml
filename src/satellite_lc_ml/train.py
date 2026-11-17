@@ -327,6 +327,15 @@ def train_from_sources(
         raise ValueError("Feature names or ordering differ between training records")
     matrix = np.asarray([[features[name] for name in feature_names] for features in feature_rows])
     target = np.asarray([STATE_CLASSES.index(label) for label in labels], dtype=np.int8)
+    from .targets import fit_auxiliary_targets
+
+    auxiliary_models, auxiliary_metrics, auxiliary_manifest = fit_auxiliary_targets(
+        records,
+        matrix,
+        train_indices,
+        test_indices,
+        random_seed,
+    )
 
     model = LGBMClassifier(
         objective="multiclass",
@@ -380,6 +389,7 @@ def train_from_sources(
             for index, state in enumerate(STATE_CLASSES)
         },
         "per_source": {},
+        "auxiliary_targets": auxiliary_metrics,
     }
     for source in ("postgresql", "synthetic"):
         source_mask = test_sources == source
@@ -428,6 +438,7 @@ def train_from_sources(
         "model": model,
         "feature_names": feature_names,
         "class_names": list(STATE_CLASSES),
+        "target_models": auxiliary_models,
     }, destination / "model.joblib")
     metrics["seed"] = random_seed
     metrics["test_size"] = test_size
@@ -459,6 +470,7 @@ def train_from_sources(
         "source_weighting": (
             "Each enabled source contributes equal total sample weight in the training split"
         ),
+        "auxiliary_targets": auxiliary_manifest,
         "versions": {
             package: _package_version(package)
             for package in ("satellite-lc-ml", "light-curve", "lightgbm", "numpy", "scikit-learn")
