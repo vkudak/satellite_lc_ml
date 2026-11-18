@@ -62,6 +62,7 @@ def train_from_jsonl(
     output_dir: str | Path,
     test_size: float = 0.2,
     random_seed: int = 42,
+    n_jobs: int = 1,
 ) -> dict[str, Any]:
     from joblib import dump
     from lightgbm import LGBMClassifier
@@ -98,7 +99,7 @@ def train_from_jsonl(
         num_leaves=15,
         class_weight="balanced",
         random_state=random_seed,
-        n_jobs=1,
+        n_jobs=n_jobs,
         deterministic=True,
         force_col_wise=True,
         verbosity=-1,
@@ -301,6 +302,7 @@ def train_from_sources(
     test_size: float = 0.2,
     random_seed: int = 42,
     source_config: TrainingSourceConfig | None = None,
+    n_jobs: int = 1,
 ) -> dict[str, Any]:
     """Train the three-state classifier from enabled PostgreSQL/synthetic sources."""
     from joblib import dump
@@ -335,6 +337,7 @@ def train_from_sources(
         train_indices,
         test_indices,
         random_seed,
+        n_jobs=n_jobs,
     )
 
     model = LGBMClassifier(
@@ -345,7 +348,7 @@ def train_from_sources(
         num_leaves=15,
         class_weight="balanced",
         random_state=random_seed,
-        n_jobs=1,
+        n_jobs=n_jobs,
         deterministic=True,
         force_col_wise=True,
         verbosity=-1,

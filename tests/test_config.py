@@ -22,6 +22,24 @@ def test_source_config_parses_enabled_sources_and_multiple_synthetic_dirs(tmp_pa
     assert config.synthetic_dirs == (first_dir, second_dir)
 
 
+def test_source_config_defaults_database_to_disabled(tmp_path):
+    synthetic_dir = tmp_path / "synthetic"
+    synthetic_dir.mkdir()
+
+    config = load_training_source_config({
+        "LC_SYNTH": "true",
+        "LC_SYNTH_DIR": json.dumps([str(synthetic_dir)]),
+    })
+
+    assert config.database_enabled is False
+    assert config.synthetic_enabled is True
+
+
+def test_source_config_requires_explicit_source_when_settings_are_missing():
+    with pytest.raises(ValueError, match="At least one training source"):
+        load_training_source_config({})
+
+
 @pytest.mark.parametrize("value", ["yes", "1", "enabled", ""])
 def test_source_config_rejects_unrecognized_boolean_values(value):
     with pytest.raises(ValueError, match="LC_DB must be 'true' or 'false'"):
@@ -31,6 +49,11 @@ def test_source_config_rejects_unrecognized_boolean_values(value):
 def test_source_config_requires_at_least_one_enabled_source():
     with pytest.raises(ValueError, match="At least one training source"):
         load_training_source_config({"LC_DB": "false", "LC_SYNTH": "false"})
+
+
+def test_source_config_requires_synthetic_data_when_database_is_enabled():
+    with pytest.raises(ValueError, match="LC_DB=true requires LC_SYNTH=true"):
+        load_training_source_config({"LC_DB": "true", "LC_SYNTH": "false"})
 
 
 @pytest.mark.parametrize("value", ["not-json", "{}", '["", 1]'])

@@ -77,6 +77,7 @@ def _fit_regression_head(
     test_indices: np.ndarray,
     target_name: str,
     random_seed: int,
+    n_jobs: int,
 ) -> tuple[Any | None, dict[str, Any]]:
     from lightgbm import LGBMRegressor
 
@@ -91,7 +92,7 @@ def _fit_regression_head(
         learning_rate=0.04,
         num_leaves=7,
         random_state=random_seed,
-        n_jobs=1,
+        n_jobs=n_jobs,
         deterministic=True,
         force_col_wise=True,
         verbosity=-1,
@@ -142,6 +143,7 @@ def _fit_precession_head(
     train_indices: np.ndarray,
     test_indices: np.ndarray,
     random_seed: int,
+    n_jobs: int,
 ) -> tuple[Any | None, dict[str, Any]]:
     from lightgbm import LGBMClassifier
 
@@ -158,7 +160,7 @@ def _fit_precession_head(
         num_leaves=7,
         class_weight="balanced",
         random_state=random_seed,
-        n_jobs=1,
+        n_jobs=n_jobs,
         deterministic=True,
         force_col_wise=True,
         verbosity=-1,
@@ -190,6 +192,7 @@ def _fit_body_shape_head(
     train_indices: np.ndarray,
     test_indices: np.ndarray,
     random_seed: int,
+    n_jobs: int,
 ) -> tuple[dict[str, Any] | None, dict[str, Any]]:
     from lightgbm import LGBMClassifier
 
@@ -223,7 +226,7 @@ def _fit_body_shape_head(
             num_leaves=7,
             class_weight="balanced",
             random_state=random_seed,
-            n_jobs=1,
+            n_jobs=n_jobs,
             deterministic=True,
             force_col_wise=True,
             verbosity=-1,
@@ -294,6 +297,7 @@ def _fit_panel_count_head(
     train_indices: np.ndarray,
     test_indices: np.ndarray,
     random_seed: int,
+    n_jobs: int,
 ) -> tuple[Any | None, dict[str, Any]]:
     from lightgbm import LGBMClassifier
 
@@ -307,7 +311,7 @@ def _fit_panel_count_head(
         num_leaves=7,
         class_weight="balanced",
         random_state=random_seed,
-        n_jobs=1,
+        n_jobs=n_jobs,
         deterministic=True,
         force_col_wise=True,
         verbosity=-1,
@@ -337,6 +341,7 @@ def fit_auxiliary_targets(
     train_indices: np.ndarray,
     test_indices: np.ndarray,
     random_seed: int,
+    n_jobs: int = 1,
 ) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
     """Train defined synthetic-only targets on the shared grouped split."""
     models: dict[str, Any] = {}
@@ -345,7 +350,7 @@ def fit_auxiliary_targets(
 
     for target_name in REGRESSION_TARGETS:
         model, result = _fit_regression_head(
-            records, matrix, train_indices, test_indices, target_name, random_seed
+            records, matrix, train_indices, test_indices, target_name, random_seed, n_jobs
         )
         metrics[target_name] = result
         target_manifest[target_name] = {
@@ -357,7 +362,7 @@ def fit_auxiliary_targets(
             models[target_name] = model
 
     precession_model, precession_metrics = _fit_precession_head(
-        records, matrix, train_indices, test_indices, random_seed
+        records, matrix, train_indices, test_indices, random_seed, n_jobs
     )
     metrics["precession_active"] = precession_metrics
     target_manifest["precession_active"] = {
@@ -369,7 +374,7 @@ def fit_auxiliary_targets(
         models["precession_active"] = precession_model
 
     shape_model, shape_metrics = _fit_body_shape_head(
-        records, matrix, train_indices, test_indices, random_seed
+        records, matrix, train_indices, test_indices, random_seed, n_jobs
     )
     metrics["body_shape"] = shape_metrics
     target_manifest["body_shape"] = {
@@ -382,7 +387,7 @@ def fit_auxiliary_targets(
         models["body_shape"] = shape_model
 
     panel_model, panel_metrics = _fit_panel_count_head(
-        records, matrix, train_indices, test_indices, random_seed
+        records, matrix, train_indices, test_indices, random_seed, n_jobs
     )
     metrics["solar_panel_count"] = panel_metrics
     target_manifest["solar_panel_count"] = {

@@ -93,3 +93,26 @@ def iter_database_lightcurves(database_url: str | URL, batch_size: int = 500) ->
             yield from session.scalars(statement)
     finally:
         engine.dispose()
+
+
+def get_database_lightcurve(database_url: str | URL, lightcurve_id: int) -> LightcurveRow:
+    """Fetch one light curve by ID without permitting database writes."""
+    engine = create_engine(
+        database_url,
+        pool_pre_ping=True,
+        connect_args=database_connect_args(database_url),
+    )
+    try:
+        with Session(engine, autoflush=False, expire_on_commit=False) as session, session.begin():
+            if engine.dialect.name == "postgresql":
+                session.execute(text("SET TRANSACTION READ ONLY"))
+            lightcurve = session.scalar(
+                select(LightcurveRow)
+                .options(joinedload(LightcurveRow.sat))
+                .where(LightcurveRow.id == lightcurve_id)
+            )
+            if lightcurve is None:
+                raise ValueError(f"No light curve found with ID {lightcurve_id}")
+            return lightcurve
+    finally:
+        engine.dispose()

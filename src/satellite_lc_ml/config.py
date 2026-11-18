@@ -25,6 +25,25 @@ def _parse_bool(name: str, value: str) -> bool:
     raise ValueError(f"{name} must be 'true' or 'false'")
 
 
+def is_database_enabled(environ: Mapping[str, str] | None = None) -> bool:
+    """Parse LC_DB without validating unrelated training source settings."""
+    values = os.environ if environ is None else environ
+    return _parse_bool("LC_DB", values.get("LC_DB", "false"))
+
+
+def load_lgbm_n_jobs(environ: Mapping[str, str] | None = None) -> int:
+    """Parse the LightGBM worker count, defaulting to one worker."""
+    values = os.environ if environ is None else environ
+    raw_value = values.get("LC_LGBM_N_JOBS", "1")
+    try:
+        n_jobs = int(raw_value)
+    except ValueError as exc:
+        raise ValueError("LC_LGBM_N_JOBS must be -1 or a positive integer") from exc
+    if n_jobs == 0 or n_jobs < -1:
+        raise ValueError("LC_LGBM_N_JOBS must be -1 or a positive integer")
+    return n_jobs
+
+
 def _parse_synthetic_dirs(value: str | None) -> tuple[Path, ...]:
     if value is None or not value.strip():
         return ()
@@ -45,10 +64,12 @@ def load_training_source_config(
 ) -> TrainingSourceConfig:
     """Parse and validate source-selection settings from the environment."""
     values = os.environ if environ is None else environ
-    database_enabled = _parse_bool("LC_DB", values.get("LC_DB", "true"))
+    database_enabled = is_database_enabled(values)
     synthetic_enabled = _parse_bool("LC_SYNTH", values.get("LC_SYNTH", "false"))
     if not database_enabled and not synthetic_enabled:
         raise ValueError("At least one training source must be enabled (LC_DB or LC_SYNTH)")
+    if database_enabled and not synthetic_enabled:
+        raise ValueError("LC_DB=true requires LC_SYNTH=true; PostgreSQL is an additional source")
 
     synthetic_dirs = _parse_synthetic_dirs(values.get("LC_SYNTH_DIR"))
     if synthetic_enabled:

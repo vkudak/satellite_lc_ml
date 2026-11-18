@@ -5,7 +5,16 @@ Stable, Rotating, or Rotating (Tumbling). It retains the original binary
 Stable/Tumble snapshot workflow and adds a source-aware three-state model.
 Both use supervised LightGBM on numerical features from the
 [`light-curve`](https://github.com/light-curve/light-curve-python) package; it
-does not use a generative LLM. Live inference is intentionally out of scope.
+does not use a generative LLM (like ChatGPT or similar).
+
+## Documentation
+
+- [INSTALL](./docs/INSTALL.md): environment setup and source configuration.
+- [TRAINING](./docs/TRAINING.md): training modes, labels, splits, and target
+  heads.
+- [OUTPUT](./docs/OUTPUT.md): model artifacts, reports, and prediction output.
+- [INFERENCE](./docs/INFERENCE.md): CLI and Python examples for analyzing a
+  light curve.
 
 ## Data contract
 
@@ -43,13 +52,20 @@ database columns `stable_status` and `status_prob` must be added before export;
 changing `models.py` alone does not alter an existing database. Synthetic-only
 training does not require PostgreSQL credentials.
 
-Source selection uses `LC_DB` and `LC_SYNTH`, each set to `true` or `false`;
-at least one must be enabled. `export-db` requires `LC_DB=true`. When enabling
+Source selection uses `LC_DB` and `LC_SYNTH`, each set to `true` or `false`.
+PostgreSQL defaults to disabled (`LC_DB=false`) and is included only when
+explicitly enabled. At least one source must be enabled. `export-db` requires
+`LC_DB=true`; set it in `.env` before exporting. The example configuration
+selects synthetic-only training. For training, setting `LC_DB=true` also
+requires `LC_SYNTH=true`, because PostgreSQL curves are an optional supplement,
+not a standalone training source. When enabling
 synthetic data, set `LC_SYNTH_DIR` to a JSON array of existing directory paths,
 for example `["data/synth-a","data/synth-b"]`. The synthetic loader validates
 each CSV/JSON sidecar pair and returns per-curve state labels, conditional
 targets, signal arrays, geometry, and rejection reasons. Source-based training
-uses the synthetic loader together with the enabled PostgreSQL source.
+combines the synthetic loader with PostgreSQL only when `LC_DB=true`.
+`LC_LGBM_N_JOBS` controls the number of LightGBM worker threads during
+training; it defaults to `1`, and `-1` uses all available threads.
 
 Use a dedicated PostgreSQL login that has `SELECT` permission only on the
 required tables. Do not put an owner, superuser, or application-writer account

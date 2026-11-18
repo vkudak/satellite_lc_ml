@@ -4,11 +4,13 @@ from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import numpy as np
+import pytest
 from joblib import load
 
-from satellite_lc_ml.config import TrainingSourceConfig
+from satellite_lc_ml.config import TrainingSourceConfig, load_lgbm_n_jobs
 from satellite_lc_ml import cli
 from satellite_lc_ml.features import extract_source_features
+from satellite_lc_ml.inference import predict_record, predict_synthetic_csv
 from satellite_lc_ml.synth import load_synthetic_records
 from satellite_lc_ml.train import (
     _source_group,
@@ -128,15 +130,16 @@ def test_train_cli_uses_env_source_settings_when_input_is_omitted(tmp_path, monk
     synthetic_dir.mkdir()
     env_file = tmp_path / ".env"
     env_file.write_text(
-        f'LC_DB=false\nLC_SYNTH=true\nLC_SYNTH_DIR=["{synthetic_dir}"]\n',
+        f'LC_DB=false\nLC_SYNTH=true\nLC_SYNTH_DIR=["{synthetic_dir}"]\nLC_LGBM_N_JOBS=4\n',
         encoding="utf-8",
     )
-    for name in ("LC_DB", "LC_SYNTH", "LC_SYNTH_DIR"):
+    for name in ("LC_DB", "LC_SYNTH", "LC_SYNTH_DIR", "LC_LGBM_N_JOBS"):
         monkeypatch.delenv(name, raising=False)
     captured = {}
 
-    def fake_train(output_dir, test_size, random_seed, source_config):
+    def fake_train(output_dir, test_size, random_seed, source_config, n_jobs):
         captured["config"] = source_config
+        captured["n_jobs"] = n_jobs
         return {"trained": True}
 
     monkeypatch.setattr(cli, "train_from_sources", fake_train)
@@ -153,10 +156,68 @@ def test_train_cli_uses_env_source_settings_when_input_is_omitted(tmp_path, monk
     assert captured["config"].database_enabled is False
     assert captured["config"].synthetic_enabled is True
     assert captured["config"].synthetic_dirs == (synthetic_dir,)
+    assert captured["n_jobs"] == 4
     assert json.loads(capsys.readouterr().out) == {"trained": True}
 
 
-def test_synthetic_only_training_writes_three_class_artifacts(tmp_path):
+def test_predict_cli_loads_postgresql_curve_from_env_file(tmp_path, monkeypatch, capsys):
+    env_file = tmp_path / ".env"
+    env_file.write_text("PGHOST=db.example.test\n", encoding="utf-8")
+    curve = _database_curve(321, stable=True)
+    captured = {}
+    monkeypatch.setattr(cli, "load_model_artifact", lambda path: {"model": "artifact"})
+    monkeypatch.setattr(cli, "build_database_url", lambda: "postgresql://test")
+    monkeypatch.setattr(
+        cli,
+        "get_database_lightcurve",
+        lambda database_url, lightcurve_id: captured.update(
+            database_url=database_url,
+            lightcurve_id=lightcurve_id,
+        ) or curve,
+    )
+    monkeypatch.setattr(
+        cli,
+        "database_curve_to_prediction_record",
+        lambda row: {"source": "postgresql", "lightcurve_id": row.id},
+    )
+    monkeypatch.setattr(
+        cli,
+        "predict_record",
+        lambda record, artifact: {
+            "predicted_state": "Stable",
+            "source": record["source"],
+            "lightcurve_id": record["lightcurve_id"],
+        },
+    )
+
+    assert cli.main([
+        "predict",
+        "--model",
+        str(tmp_path / "model.joblib"),
+        "--input",
+        "pg_lc_id=321",
+        "--env-file",
+        str(env_file),
+    ]) == 0
+
+    assert captured == {"database_url": "postgresql://test", "lightcurve_id": 321}
+    assert json.loads(capsys.readouterr().out) == {
+        "predicted_state": "Stable",
+        "source": "postgresql",
+        "lightcurve_id": 321,
+    }
+
+
+def test_load_lgbm_n_jobs_defaults_to_one_and_validates_values():
+    assert load_lgbm_n_jobs({}) == 1
+    assert load_lgbm_n_jobs({"LC_LGBM_N_JOBS": "4"}) == 4
+    assert load_lgbm_n_jobs({"LC_LGBM_N_JOBS": "-1"}) == -1
+    for value in ("0", "-2", "many"):
+        with pytest.raises(ValueError, match="LC_LGBM_N_JOBS"):
+            load_lgbm_n_jobs({"LC_LGBM_N_JOBS": value})
+
+
+def test_synthetic_only_training_writes_three_class_artifacts(tmp_path, capsys):
     states = ("Stable", "Rotating", "Rotating", "Rotating (Tumbling)")
     for curve_index in range(16):
         _write_synthetic_curve(
@@ -224,6 +285,27 @@ def test_synthetic_only_training_writes_three_class_artifacts(tmp_path):
         classifier.predict(sample_matrix).shape == (1,)
         for classifier in artifact["target_models"]["body_shape"]["classifiers"].values()
     )
+    prediction = predict_synthetic_csv(
+        tmp_path / "synthetic" / "curve-0.csv",
+        artifact,
+    )
+    assert prediction["predicted_state"] in states[:3]
+    assert set(prediction["state_probabilities_percent"]) == {
+        "Stable",
+        "Rotating",
+        "Rotating (Tumbling)",
+    }
+    assert sum(prediction["state_probabilities_percent"].values()) == pytest.approx(100.0)
+    assert "not been calibrated" in prediction["probability_note"]
+    assert cli.main([
+        "predict",
+        "--model",
+        str(output_dir / "model.joblib"),
+        "--input",
+        str(tmp_path / "synthetic" / "curve-0.csv"),
+    ]) == 0
+    cli_prediction = json.loads(capsys.readouterr().out)
+    assert cli_prediction["predicted_state"] in states[:3]
 
 
 def test_combined_training_reads_postgresql_only_when_enabled(tmp_path, monkeypatch):
@@ -264,3 +346,14 @@ def test_combined_training_reads_postgresql_only_when_enabled(tmp_path, monkeypa
         "Rotating": 4,
         "Rotating (Tumbling)": 0,
     }
+    db_curve = _database_curve(99, stable=True)
+    record = {
+        "source": "postgresql",
+        "time_seconds": list(range(0, 100, 5)),
+        "mag": db_curve.mag,
+        "mag_err": db_curve.mag_err,
+        "geometry": {},
+    }
+    prediction = predict_record(record, load(output_dir / "model.joblib"))
+    assert prediction["predicted_state"] in states[:3]
+    assert sum(prediction["state_probabilities_percent"].values()) == pytest.approx(100.0)

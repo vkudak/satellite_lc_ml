@@ -139,6 +139,41 @@ def curve_to_record(lightcurve: Any, min_observations: int = MIN_OBSERVATIONS) -
     }
 
 
+def database_curve_to_prediction_record(lightcurve: Any) -> dict[str, Any]:
+    """Convert a database row to a prediction record without requiring its labels."""
+    times = _time_seconds(getattr(lightcurve, "date_time", None))
+    magnitudes = _numeric_array(getattr(lightcurve, "mag", None), "mag")
+    if len(times) != len(magnitudes):
+        raise CurveExportError("length_mismatch", "date_time and mag must have equal lengths")
+    if len(times) < MIN_OBSERVATIONS:
+        raise CurveExportError(
+            "too_few_observations",
+            f"at least {MIN_OBSERVATIONS} observations are required",
+        )
+
+    errors_value = getattr(lightcurve, "mag_err", None)
+    errors = None
+    if errors_value is not None:
+        errors = _numeric_array(errors_value, "mag_err")
+        if len(errors) != len(times):
+            raise CurveExportError("length_mismatch", "mag_err must match date_time")
+
+    order = np.argsort(times, kind="stable")
+    times = times[order]
+    magnitudes = magnitudes[order]
+    if errors is not None:
+        errors = errors[order]
+    times = times - times[0]
+    return {
+        "source": "postgresql",
+        "lightcurve_id": getattr(lightcurve, "id", None),
+        "time_seconds": times.tolist(),
+        "mag": magnitudes.tolist(),
+        "mag_err": errors.tolist() if errors is not None else None,
+        "geometry": {},
+    }
+
+
 def export_records(rows: Iterable[Any], output_path: str | Path) -> dict[str, Any]:
     """Write eligible curves and sidecars; never mutate source ORM rows."""
     output = Path(output_path)

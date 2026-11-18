@@ -10,6 +10,7 @@ from satellite_lc_ml.db import (
     SatelliteRow,
     build_database_url,
     database_connect_args,
+    get_database_lightcurve,
     iter_database_lightcurves,
 )
 from satellite_lc_ml.cli import main
@@ -76,6 +77,13 @@ def test_direct_mapping_reads_pickled_curve_and_satellite(tmp_path):
     assert rows[0].date_time == [timestamp]
     assert rows[0].stable_status is False
     assert rows[0].sat.norad == "12345"
+
+    fetched = get_database_lightcurve(f"sqlite:///{database_path}", 11)
+
+    assert fetched.id == 11
+    assert fetched.sat.norad == "12345"
+    with pytest.raises(ValueError, match="No light curve found with ID 12"):
+        get_database_lightcurve(f"sqlite:///{database_path}", 12)
 
 
 def test_export_db_does_not_connect_when_database_source_is_disabled(monkeypatch):

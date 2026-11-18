@@ -16,13 +16,15 @@ pipeline; it does not introduce a language model.
 Add source-selection settings to `.env.example`:
 
 ```env
-LC_DB=true
-LC_SYNTH=false
+LC_DB=false
+LC_SYNTH=true
 LC_SYNTH_DIR=["path/to/generated/dataset-1","path/to/generated/dataset-2"]
 ```
 
 - Parse Boolean values explicitly and reject unrecognized values.
 - Require at least one source to be enabled.
+- Keep PostgreSQL disabled by default; enable it only as an additional source
+  alongside synthetic data by setting `LC_DB=true`.
 - Parse `LC_SYNTH_DIR` as a JSON array of directory paths; allow one or more
   directories and combine their synthetic curves when `LC_SYNTH` is enabled.
 - Connect to PostgreSQL only when `LC_DB` is enabled; retain the existing
@@ -101,13 +103,16 @@ source-specific measurement semantics:
 - Split synthetic data by spacecraft model and generation run/seed to prevent
   related curves from crossing train/test boundaries. Split database data by
   satellite where identifiers permit.
-- Reserve real, labeled curves for measuring transfer to observations. Compare
-  database-only and combined-source training, and prevent abundant synthetic
-  data from overwhelming the real examples through documented sampling or
-  weighting.
+- Use real PostgreSQL curves only as additional training data alongside
+  synthetic curves. Prevent abundant synthetic data from overwhelming real
+  examples through documented sampling or weighting.
+- In the final evaluation stage, reserve real, labeled curves for measuring
+  transfer to observations. Do not compare database-only training with
+  combined-source training.
 - Report class metrics (including per-class precision/recall and confusion
-  matrix); report MAE/RMSE and errors within chosen tolerances for numeric
-  targets. Define those tolerances before claiming a parameter is recoverable.
+  matrix); report MAE/RMSE and, during final evaluation, errors within
+  pre-agreed tolerances for numeric targets. Define those tolerances before
+  claiming a parameter is recoverable.
 - Evaluate body-shape and panel-count predictions separately; do not assume
   that available metadata guarantees those properties are identifiable from a
   light curve.
@@ -131,7 +136,9 @@ source-specific measurement semantics:
 
 ## Acceptance criteria
 
-- Either source can be selected independently, and both can be combined.
+- Synthetic data can be used independently; PostgreSQL can only be enabled as
+  an additional source alongside synthetic data.
+- PostgreSQL is disabled by default and is used only when explicitly enabled.
 - Multiple synthetic directories can be configured and loaded together.
 - Invalid configurations and malformed synthetic records fail visibly and
   report why records were excluded.

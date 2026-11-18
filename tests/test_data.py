@@ -4,7 +4,12 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from satellite_lc_ml.data import CurveExportError, curve_to_record, export_records
+from satellite_lc_ml.data import (
+    CurveExportError,
+    curve_to_record,
+    database_curve_to_prediction_record,
+    export_records,
+)
 from satellite_lc_ml.train import stratified_split_indices
 
 
@@ -71,6 +76,24 @@ def test_curve_to_record_rejects_mismatched_arrays():
         curve_to_record(curve)
 
     assert error.value.reason == "length_mismatch"
+
+
+def test_database_prediction_record_does_not_require_labels_and_sorts_observations():
+    curve = make_curve()
+    curve.stable_status = None
+    curve.status_prob = None
+    curve.date_time.reverse()
+    curve.mag.reverse()
+    curve.mag_err = [0.05 + index / 100 for index in range(12)][::-1]
+
+    record = database_curve_to_prediction_record(curve)
+
+    assert record["source"] == "postgresql"
+    assert record["lightcurve_id"] == 1
+    assert record["time_seconds"] == list(range(12))
+    assert record["mag"] == sorted(curve.mag)
+    assert record["mag_err"] == sorted(curve.mag_err)
+    assert record["geometry"] == {}
 
 
 def test_export_writes_eligible_rows_and_rejection_report(tmp_path):
