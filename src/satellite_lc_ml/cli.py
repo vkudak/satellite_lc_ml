@@ -59,14 +59,14 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     if args.command == "export-db":
-        load_dotenv(args.env_file, override=False)
+        load_dotenv(args.env_file, override=True)
         if not is_database_enabled():
             raise ValueError("The export-db command requires LC_DB=true")
         database_url = build_database_url()
         rows = iter_database_lightcurves(database_url, args.batch_size)
         manifest = export_records(rows, args.output)
     elif args.command == "train":
-        load_dotenv(args.env_file, override=False)
+        load_dotenv(args.env_file, override=True)
         n_jobs = load_lgbm_n_jobs()
         if args.input:
             manifest = train_from_jsonl(
@@ -87,7 +87,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             raw_id = args.input.removeprefix("pg_lc_id=")
             if not raw_id.isdecimal() or int(raw_id) < 1:
                 raise ValueError("--input pg_lc_id must contain a positive integer ID")
-            load_dotenv(args.env_file, override=False)
+            load_dotenv(args.env_file, override=True)
             database_url = build_database_url()
             lightcurve = get_database_lightcurve(database_url, int(raw_id))
             record = database_curve_to_prediction_record(lightcurve)
