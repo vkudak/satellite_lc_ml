@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "satellite-lc-ml"
-version = "0.1.0"
+version = "0.1.1"
 description = "Export and train Stable/Tumble classifiers for satellite light curves"
 readme = "README.md"
 requires-python = ">=3.10"
