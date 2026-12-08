@@ -27,9 +27,10 @@ Rows with lower or missing confidence are excluded and reported. Curves with
 invalid or mismatched arrays, fewer than 10 samples, non-finite values, or
 invalid supplied magnitude errors are recorded in a rejected-rows sidecar.
 Times are converted to seconds relative to the first observation. Missing
-`mag_err` is retained as null and represented by neutral unit errors during
-feature extraction, with an explicit feature indicating that errors were
-missing.
+`mag_err` is retained as null in the export. Source-aware feature extraction
+assumes a default uncertainty of 0.05 mag when errors are missing and records
+that they were unavailable. The legacy feature extractor continues to use
+neutral unit errors for missing uncertainties.
 
 The export is a versioned JSONL snapshot. Keep this snapshot before any future
 whole-database scoring run changes `stable_status` or `status_prob`; do not

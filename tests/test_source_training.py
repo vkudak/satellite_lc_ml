@@ -125,6 +125,26 @@ def test_source_feature_extraction_does_not_use_target_metadata(tmp_path):
     assert extract_source_features(record) == original_features
 
 
+def test_missing_database_magnitude_errors_use_default_005_mag():
+    record = {
+        "source": "postgresql",
+        "time_seconds": (np.arange(20) * 0.5).tolist(),
+        "mag": (12 + 0.2 * np.sin(np.arange(20) / 3)).tolist(),
+        "geometry": {},
+    }
+
+    missing_error_features = extract_source_features(record)
+    default_error_features = extract_source_features({
+        **record,
+        "mag_err": [0.05] * len(record["mag"]),
+    })
+
+    assert missing_error_features["measurement_errors_available"] == 0.0
+    assert default_error_features["measurement_errors_available"] == 1.0
+    for name in missing_error_features.keys() - {"measurement_errors_available"}:
+        assert missing_error_features[name] == pytest.approx(default_error_features[name])
+
+
 def test_train_cli_uses_env_source_settings_when_input_is_omitted(tmp_path, monkeypatch, capsys):
     synthetic_dir = tmp_path / "synthetic"
     synthetic_dir.mkdir()

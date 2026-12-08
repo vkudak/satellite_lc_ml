@@ -7,6 +7,9 @@ from typing import Any
 import numpy as np
 
 
+_DEFAULT_MAGNITUDE_ERROR_MAG = 0.05
+
+
 def extract_features(record: dict[str, Any]) -> dict[str, float]:
     """Extract package features plus compact cadence/shape statistics."""
     import light_curve as licu
@@ -76,9 +79,9 @@ def extract_source_features(record: dict[str, Any]) -> dict[str, float]:
         has_errors = supplied_errors is not None
         if has_errors:
             magnitude_errors = np.asarray(supplied_errors, dtype=np.float64)
-            raw_errors = signal * (0.4 * np.log(10.0) * magnitude_errors)
         else:
-            raw_errors = np.ones_like(signal)
+            magnitude_errors = np.full_like(signal, _DEFAULT_MAGNITUDE_ERROR_MAG)
+        raw_errors = signal * (0.4 * np.log(10.0) * magnitude_errors)
         geometry = record.get("geometry", {})
     else:
         raise ValueError(f"Unsupported training source: {source!r}")

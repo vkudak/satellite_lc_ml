@@ -36,6 +36,8 @@ using a read-only database transaction. It uses its observation times,
 magnitudes, and optional magnitude errors; database labels and confidence are
 not required. Geometry unavailable for database curves is treated as
 unavailable, consistent with database-source training.
+When magnitude errors are absent, source-aware feature extraction assumes
+0.05 mag for uncertainty-weighted features and marks the errors as unavailable.
 
 The command prints JSON similar to:
 
